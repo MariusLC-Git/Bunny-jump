@@ -1,172 +1,262 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Bunny Jump: Ultra Pixel</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-select=none">
+    <title>Bunny Jump</title>
     <style>
         @import url('https://fonts.googleapis.com');
-
+        
         body { 
             text-align: center; background-color: #1a1a2e; 
             font-family: 'Press Start 2P', cursive; 
             overflow: hidden; margin: 0; color: white;
+            touch-action: manipulation; /* Forhindrer zoom ved dobbelt-tap */
         }
 
-        #game-container { position: relative; display: inline-block; margin-top: 5px; }
+        #game-container { 
+            position: relative; 
+            display: flex; 
+            flex-direction: column; 
+            align-items: center; 
+            justify-content: center;
+            height: 100vh;
+            width: 100vw;
+        }
         
         canvas { 
-            border: 6px solid #fff; background: #5d9cec; display: block; 
+            border: 4px solid #fff; background: linear-gradient(#5d9cec, #aaccff); 
             image-rendering: pixelated; 
+            max-width: 95%;
+            max-height: 60vh;
         }
 
-        .ui-label { font-size: 20px; text-shadow: 3px 3px #000; margin: 8px 0; display: block; }
-        
+        .ui-label { font-size: 14px; text-shadow: 2px 2px #000; margin: 5px 0; }
+
+        /* Mobil Knapper */
+        .mobile-controls {
+            display: flex;
+            width: 100%;
+            justify-content: space-between;
+            padding: 20px;
+            box-sizing: border-box;
+            position: absolute;
+            bottom: 20px;
+        }
+
+        .btn {
+            width: 80px;
+            height: 80px;
+            border-radius: 10px;
+            border: 4px solid #fff;
+            color: white;
+            font-family: 'Press Start 2P', cursive;
+            font-size: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            user-select: none;
+            touch-action: none;
+        }
+
+        #jump-btn { background: #3498db; } /* Blå knap til hop */
+        #duck-btn { background: #e74c3c; } /* Rød knap til duk */
+        #jump-btn:active { background: #2980b9; transform: scale(0.9); }
+        #duck-btn:active { background: #c0392b; transform: scale(0.9); }
+
         #game-over-screen {
             position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-            background: rgba(0,0,0,0.95); padding: 30px; border: 6px solid #e74c3c;
-            display: none; z-index: 100; width: 420px;
+            background: rgba(0,0,0,0.95); padding: 20px; border: 4px solid #e74c3c;
+            display: none; z-index: 100; width: 80%; max-width: 300px;
         }
 
-        button {
-            font-family: 'Press Start 2P', cursive; font-size: 14px;
-            padding: 15px 25px; background: #2ecc71; color: white; border: 4px solid #fff;
-            cursor: pointer; margin-top: 20px;
+        .restart-btn {
+            font-family: 'Press Start 2P', cursive; font-size: 12px;
+            padding: 10px; background: #2ecc71; color: white; border: 2px solid #fff;
+            cursor: pointer; margin-top: 15px; width: 100%;
         }
     </style>
 </head>
 <body>
 
-    <span class="ui-label">BUNNY JUMP</span>
-    <span id="score" class="ui-label">SCORE: 0</span>
-
     <div id="game-container">
+        <span class="ui-label">BUNNY JUMP</span>
+        <span id="score-ui" class="ui-label">SCORE: 0 | BEST: 0</span>
+
         <canvas id="gameCanvas" width="800" height="350"></canvas>
+
+        <!-- Mobil styring -->
+        <div class="mobile-controls">
+            <div id="jump-btn" class="btn">JUMP</div>
+            <div id="duck-btn" class="btn">DUCK</div>
+        </div>
+
         <div id="game-over-screen">
-            <h2 style="color: #e74c3c; font-size: 30px; margin-bottom: 10px;">GAME OVER</h2>
-            <p id="final-score" style="font-size: 14px;">SCORE: 0</p>
-            <button onclick="resetGame()">RESTART 🔄</button>
+            <h2 id="death-reason" style="color: #e74c3c; font-size: 16px;">GAME OVER</h2>
+            <p id="final-score" style="font-size: 10px;">SCORE: 0</p>
+            <button class="restart-btn" onclick="resetGame()">RESTART</button>
         </div>
     </div>
 
     <script>
         const canvas = document.getElementById("gameCanvas");
         const ctx = canvas.getContext("2d");
-        let score = 0, isGameOver = false, nextSpawnTime = 0, obstacles = [];
+        let score = 0, isGameOver = false, nextSpawnTime = 0, obstacles = [], birds = [], confetti = [];
         let currentSpeed = 7.5;
         
-        const groundLevel = 335;
-        const bunnyH = 50;
-        const groundY = groundLevel - bunnyH;
-        const bunny = { x: 100, y: groundY, w: 50, h: bunnyH, dy: 0, jumpForce: 15, gravity: 0.8, grounded: true };
+        let highScore = localStorage.getItem("bunnyJumpHighScore") || 0;
+        updateScoreUI();
+
+        const groundLevel = 335, bunnyH = 50, groundY = groundLevel - bunnyH;
+        const bunny = { x: 100, y: groundY, w: 50, h: bunnyH, dy: 0, jumpForce: 16, gravity: 0.85, grounded: true, isDucking: false, duckCounter: 0, maxDuckFrames: 42 };
 
         const clouds = [{x: 50, y: 40, s: 0.3}, {x: 400, y: 20, s: 0.15}, {x: 650, y: 50, s: 0.4}];
-        const mountains = [{x: 0, w: 300, h: 100}, {x: 350, w: 400, h: 150}, {x: 700, w: 250, h: 80}];
+        const mountains = [{x: 0, w: 300, h: 120, c: "#3c5a99"}, {x: 350, w: 400, h: 180, c: "#4a69bd"}, {x: 700, w: 250, h: 90, c: "#3c5a99"}];
 
-        // LYD-FUNKTIONER (Web Audio API)
+        // Lyd setup
         const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        
         function playSound(freq, type, duration) {
-            const osc = audioCtx.createOscillator();
-            const gain = audioCtx.createGain();
-            osc.type = type;
-            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-            osc.connect(gain);
-            gain.connect(audioCtx.destination);
-            gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
+            osc.type = type; osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            gain.gain.setValueAtTime(0.05, audioCtx.currentTime);
             gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
-            osc.start();
-            osc.stop(audioCtx.currentTime + duration);
+            osc.start(); osc.stop(audioCtx.currentTime + duration);
         }
 
+        // Tegne funktioner
         function drawBackground() {
-            ctx.fillStyle = "#4a69bd";
             mountains.forEach(m => {
-                ctx.beginPath(); ctx.moveTo(m.x, groundLevel);
+                ctx.fillStyle = m.c; ctx.beginPath(); ctx.moveTo(m.x, groundLevel);
                 ctx.lineTo(m.x + m.w/2, groundLevel - m.h);
                 ctx.lineTo(m.x + m.w, groundLevel); ctx.fill();
+                ctx.fillStyle = "white"; ctx.beginPath(); ctx.moveTo(m.x + m.w/2 - 20, groundLevel - m.h + 30);
+                ctx.lineTo(m.x + m.w/2, groundLevel - m.h); ctx.lineTo(m.x + m.w/2 + 20, groundLevel - m.h + 30); ctx.fill();
             });
             ctx.fillStyle = "white";
             clouds.forEach(c => {
-                ctx.fillRect(c.x, c.y, 80, 25); ctx.fillRect(c.x+20, c.y-15, 50, 15);
+                ctx.fillRect(c.x, c.y, 80, 25); ctx.fillRect(c.x+20, c.y-15, 40, 15);
                 c.x -= c.s; if (c.x < -100) c.x = canvas.width + 50;
             });
         }
 
         function drawGround() {
             ctx.fillStyle = "#2ecc71"; ctx.fillRect(0, groundLevel, canvas.width, 15);
-            for(let i=0; i<canvas.width; i+=40) {
-                ctx.fillStyle = "#27ae60"; ctx.fillRect(i + (score % 40), groundLevel - 5, 4, 10);
-            }
         }
 
         function drawBunny() {
-            ctx.fillStyle = "#ffffff"; ctx.fillRect(bunny.x, bunny.y, 50, 50); 
-            ctx.fillStyle = "#ffffff"; ctx.fillRect(bunny.x+5, bunny.y-25, 14, 30); ctx.fillRect(bunny.x+31, bunny.y-25, 14, 30);
-            ctx.fillStyle = "#ffafbd"; ctx.fillRect(bunny.x+8, bunny.y-18, 8, 18); ctx.fillRect(bunny.x+34, bunny.y-18, 8, 18);
-            ctx.fillStyle = "#000"; ctx.fillRect(bunny.x+38, bunny.y+12, 7, 10);
-            ctx.fillStyle = "#ffafbd"; ctx.fillRect(bunny.x+15, bunny.y+28, 12, 12);
+            if (bunny.isDucking && bunny.grounded) {
+                ctx.fillStyle = "#ffffff"; ctx.fillRect(bunny.x, bunny.y + 25, 60, 25); 
+                ctx.fillRect(bunny.x - 20, bunny.y + 30, 25, 10); 
+                ctx.fillStyle = "#ffafbd"; ctx.fillRect(bunny.x - 15, bunny.y + 32, 15, 6);
+                ctx.fillStyle = "#000"; ctx.fillRect(bunny.x + 45, bunny.y + 32, 7, 7);
+            } else {
+                ctx.fillStyle = "#ffffff"; ctx.fillRect(bunny.x, bunny.y, 50, 50); 
+                ctx.fillStyle = "#ffffff"; ctx.fillRect(bunny.x+5, bunny.y-25, 14, 30); ctx.fillRect(bunny.x+31, bunny.y-25, 14, 30);
+                ctx.fillStyle = "#ffafbd"; ctx.fillRect(bunny.x+8, bunny.y-18, 8, 18); ctx.fillRect(bunny.x+34, bunny.y-18, 8, 18);
+                ctx.fillStyle = "#000"; ctx.fillRect(bunny.x+38, bunny.y+10, 8, 10);
+            }
         }
 
-        function drawCarrot(x, y) {
-            const carrotH = 48; const carrotW = 26;
+        function drawCarrot(x) {
+            const carrotH = 55, carrotW = 28;
             ctx.fillStyle = "#e67e22"; ctx.fillRect(x, groundLevel - carrotH, carrotW, carrotH); 
-            ctx.fillStyle = "#d35400"; ctx.fillRect(x+4, groundLevel - carrotH + 10, 18, 4); ctx.fillRect(x+4, groundLevel - carrotH + 25, 18, 4);
-            ctx.fillStyle = "#2ecc71"; ctx.fillRect(x+8, groundLevel - carrotH - 18, 10, 18);
+            ctx.fillStyle = "#d35400"; ctx.fillRect(x+4, groundLevel-40, 20, 3); ctx.fillRect(x+4, groundLevel-25, 20, 3);
+            ctx.fillStyle = "#2ecc71"; ctx.fillRect(x+10, groundLevel - carrotH - 20, 8, 20);
+        }
+
+        function drawBird(b, time) {
+            ctx.fillStyle = "#3e2723"; ctx.fillRect(b.x, b.y, 45, 25); 
+            let wingPos = Math.sin(time / 100) * 15;
+            ctx.fillRect(b.x - 10, b.y + wingPos, 15, 10); ctx.fillRect(b.x + 40, b.y + wingPos, 15, 10);
+            ctx.fillStyle = "#fbc02d"; ctx.fillRect(b.x - 8, b.y + 12, 12, 6); 
         }
 
         function update(time) {
-            if (isGameOver) return;
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             drawBackground(); drawGround();
 
-            if (!bunny.grounded) { bunny.dy += bunny.gravity; bunny.y += bunny.dy; }
-            if (bunny.y >= groundY) { bunny.y = groundY; bunny.grounded = true; }
-
-            currentSpeed = 7.5 + (score / 80);
-
-            if (time > nextSpawnTime) {
-                let r = Math.random();
-                let count = r > 0.88 ? 3 : (r > 0.65 ? 2 : 1);
-                let gap = count === 3 ? 42 : 70;
-                for(let i=0; i < count; i++) { obstacles.push({ x: canvas.width + (i * gap) }); }
-                nextSpawnTime = time + Math.max(700, (1100 + Math.random() * 1000) - (score * 2.5));
-            }
-
-            for (let i = obstacles.length - 1; i >= 0; i--) {
-                let obs = obstacles[i]; obs.x -= currentSpeed; drawCarrot(obs.x);
-                if (bunny.x < obs.x + 26 && bunny.x + 50 > obs.x && bunny.y + 50 > groundLevel - 48) {
-                    gameOver();
+            if (!isGameOver) {
+                if (!bunny.grounded) { 
+                    let gravityMult = bunny.isDucking ? 2 : 1;
+                    bunny.dy += bunny.gravity * gravityMult; bunny.y += bunny.dy; 
                 }
-                if (obs.x < -150) obstacles.splice(i, 1);
-            }
+                if (bunny.y >= groundY) { bunny.y = groundY; bunny.grounded = true; }
 
-            drawBunny();
-            score += 0.2;
-            document.getElementById("score").innerText = "SCORE: " + Math.floor(score);
+                if (bunny.isDucking && bunny.grounded) {
+                    bunny.duckCounter++; if (bunny.duckCounter >= bunny.maxDuckFrames) bunny.isDucking = false;
+                } else if (bunny.grounded) { bunny.duckCounter = 0; }
+
+                currentSpeed = 7.5 + (score / 85);
+
+                if (time > nextSpawnTime) {
+                    let r = Math.random();
+                    if (r > 0.5) {
+                        let count = Math.random() > 0.88 ? 3 : 1;
+                        let gap = count === 3 ? 32 : 75; 
+                        for(let i=0; i < count; i++) { obstacles.push({ x: canvas.width + (i * gap) }); }
+                    } else {
+                        let birdY = Math.random() > 0.5 ? 180 : 265; birds.push({ x: canvas.width, y: birdY });
+                    }
+                    nextSpawnTime = time + (1300 + Math.random() * 1200);
+                }
+
+                obstacles.forEach((obs, i) => {
+                    obs.x -= currentSpeed; drawCarrot(obs.x);
+                    if (bunny.x < obs.x + 26 && bunny.x + 50 > obs.x && bunny.y + 50 > groundLevel - 48) { gameOver("CRASHED!"); }
+                    if (obs.x < -150) obstacles.splice(i, 1);
+                });
+
+                birds.forEach((b, i) => {
+                    b.x -= (currentSpeed + 2); drawBird(b, time);
+                    if (b.y > 200 && !bunny.isDucking && (bunny.y < groundY || bunny.x < b.x + 45 && bunny.x + 50 > b.x)) {
+                        if (bunny.x < b.x + 45 && bunny.x + 50 > b.x) gameOver("EAGLE CAUGHT YOU!");
+                    }
+                    let bunnyHitH = bunny.isDucking && bunny.grounded ? 25 : 50;
+                    let bunnyHitY = bunny.isDucking && bunny.grounded ? bunny.y + 25 : bunny.y;
+                    if (bunny.x < b.x + 45 && bunny.x + 50 > b.x && bunnyHitY < b.y + 25 && bunnyHitY + bunnyHitH > b.y) { gameOver("EATEN BY EAGLE!"); }
+                    if (b.x < -150) birds.splice(i, 1);
+                });
+
+                drawBunny(); score += 0.25; updateScoreUI();
+            } else {
+                obstacles.forEach(obs => drawCarrot(obs.x)); birds.forEach(b => drawBird(b, 0)); drawBunny();
+            }
             requestAnimationFrame(update);
         }
 
-        function gameOver() {
-            isGameOver = true;
-            playSound(150, 'sawtooth', 0.5); // "Død" lyd
+        function gameOver(reason) {
+            if (isGameOver) return; isGameOver = true;
+            document.getElementById("death-reason").innerText = reason;
+            if (score > highScore) { highScore = score; localStorage.setItem("bunnyJumpHighScore", highScore); }
             document.getElementById("game-over-screen").style.display = "block";
-            document.getElementById("final-score").innerText = "YOUR SCORE: " + Math.floor(score);
+            document.getElementById("final-score").innerText = "SCORE: " + Math.floor(score);
         }
 
         function resetGame() {
-            score = 0; isGameOver = false; obstacles = []; bunny.y = groundY; bunny.dy = 0; currentSpeed = 7.5;
+            score = 0; isGameOver = false; obstacles = []; birds = []; bunny.y = groundY; bunny.dy = 0; bunny.isDucking = false;
             document.getElementById("game-over-screen").style.display = "none";
-            requestAnimationFrame(update);
         }
 
+        function updateScoreUI() { document.getElementById("score-ui").innerText = `SCORE: ${Math.floor(score)} | BEST: ${Math.floor(highScore)}`; }
+
+        // Touch og tastatur styring
+        const handleJump = () => { if (bunny.grounded && !isGameOver && !bunny.isDucking) { bunny.dy = -bunny.jumpForce; bunny.grounded = false; playSound(500, 'square', 0.1); } };
+        const handleDuckStart = () => { if (bunny.grounded) bunny.isDucking = true; };
+        const handleDuckEnd = () => { bunny.isDucking = false; };
+
+        document.getElementById("jump-btn").addEventListener("touchstart", (e) => { e.preventDefault(); handleJump(); });
+        document.getElementById("duck-btn").addEventListener("touchstart", (e) => { e.preventDefault(); handleDuckStart(); });
+        document.getElementById("duck-btn").addEventListener("touchend", (e) => { e.preventDefault(); handleDuckEnd(); });
+
         window.addEventListener("keydown", (e) => { 
-            if ((e.code === "Space" || e.code === "ArrowUp") && bunny.grounded && !isGameOver) { 
-                bunny.dy = -bunny.jumpForce; bunny.grounded = false;
-                playSound(400, 'square', 0.1); // "Hop" lyd
-            } 
+            if (e.code === "Space" || e.code === "ArrowUp") handleJump();
+            if (e.code === "ShiftLeft" || e.code === "ShiftRight") handleDuckStart();
         });
+        window.addEventListener("keyup", (e) => { if (e.code === "ShiftLeft" || e.code === "ShiftRight") handleDuckEnd(); });
 
         requestAnimationFrame(update);
     </script>
 </body>
 </html>
+
 
